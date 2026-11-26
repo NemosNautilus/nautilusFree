@@ -2,8 +2,11 @@ This is the .NET library that Nautilus / Magma / cPlayer and all my tools rely o
 
 No support is provided along with it but some people have asked to see the code, so here it is.
 
-Enjoy
+As of this writing, support for Rock Band 4 MOGG decryption (thanks LocalH) and The Beatles: Rock Band (thanks - you know who you are) are now part of nautilusFree.
+Same DecM function will decrypt any and all known Harmonix MOGG files.
+
+Enjoy.
 
 Nemo
 
-December 13, 2025
+November 25, 2026
