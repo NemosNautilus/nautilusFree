@@ -3,34 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using TbrbCrypto;
 using Path = System.IO.Path;
 
 namespace NautilusFREE
 {
     public class nTools
     {
-        #region Declarations
-                        
-        // Struct which contains information that the SHFileOperation function uses to perform file operations.
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        public struct SHFILEOPSTRUCT
-        {
-            public IntPtr hwnd;
-            [MarshalAs(UnmanagedType.U4)]
-            public int wFunc;
-            public string pFrom;
-            public string pTo;
-            public short fFlags;
-            [MarshalAs(UnmanagedType.Bool)]
-            public bool fAnyOperationsAborted;
-            public IntPtr hNameMappings;
-            public string lpszProgressTitle;
-        }
-
-        [DllImport("shell32.dll", CharSet = CharSet.Auto)]
-        static extern int SHFileOperation(ref SHFILEOPSTRUCT FileOp);
-        #endregion
-         
         /// <summary>
         /// Simple function to safely delete files
         /// </summary>
@@ -45,18 +24,6 @@ namespace NautilusFREE
             }
             catch (Exception)
             {}
-        }
-
-        public bool EncSave(string fileIn, string fileOut)
-        {
-            var Crypto = new MoggFile();
-            return Crypto.Encrypt(File.ReadAllBytes(fileIn), fileOut);
-        }
-
-        public bool DecSave(string fileIn, string fileOut)
-        {                      
-            var Crypto = new MoggFile();
-            return Crypto.Decrypt(File.ReadAllBytes(fileIn), true, true, DecryptMode.ToFile, fileOut);
         }
 
         #region Mogg Stuff               
@@ -113,15 +80,12 @@ namespace NautilusFREE
 
         public bool PatchMoggForPS3Use(string mOut)
         {
-            byte[] NEW_PS3_MASK = new byte[] { 0xA5, 0xCE, 0xFD, 0x06, 0x11, 0x93, 0x23, 0x21, 0xF8, 0x87, 0x85, 0xEA, 0x95, 0xE4, 0x94, 0xD4 };
-            byte[] LOCALH_MASK = new byte[] { 0xF1, 0xB4, 0xB8, 0xB0, 0x48, 0xAF, 0xCB, 0x9B, 0x4B, 0x53, 0xE0, 0x56, 0x64, 0x57, 0x68, 0x39 };
-            var isv12 = false;
+            byte[] NEW_PS3_MASK = new byte[] { 0xA5, 0xCE, 0xFD, 0x06, 0x11, 0x93, 0x23, 0x21, 0xF8, 0x87, 0x85, 0xEA, 0x95, 0xE4, 0x94, 0xD4 };            
 
             var patched = false;
             if (File.Exists(mOut))
             {
                 var mData = File.ReadAllBytes(mOut);
-                isv12 = mData[0] == 0x0C;
                 var offset = 0;                
                 using (var ms = new MemoryStream(mData))
                 {
@@ -137,7 +101,7 @@ namespace NautilusFREE
                     using (var bw = new BinaryWriter(ms))
                     {
                         bw.BaseStream.Seek(offset, SeekOrigin.Begin);
-                        bw.Write(isv12? LOCALH_MASK : NEW_PS3_MASK);
+                        bw.Write(NEW_PS3_MASK);
                         patched = true;
                     }
                 }
@@ -151,8 +115,7 @@ namespace NautilusFREE
 
         public bool MoggIsAlreadyPatched(byte[] mData)
         {
-            byte[] NEW_PS3_MASK = new byte[] { 0xA5, 0xCE, 0xFD, 0x06, 0x11, 0x93, 0x23, 0x21, 0xF8, 0x87, 0x85, 0xEA, 0x95, 0xE4, 0x94, 0xD4 };
-            byte[] LOCALH_MASK = new byte[] { 0xF1, 0xB4, 0xB8, 0xB0, 0x48, 0xAF, 0xCB, 0x9B, 0x4B, 0x53, 0xE0, 0x56, 0x64, 0x57, 0x68, 0x39 };
+            byte[] NEW_PS3_MASK = new byte[] { 0xA5, 0xCE, 0xFD, 0x06, 0x11, 0x93, 0x23, 0x21, 0xF8, 0x87, 0x85, 0xEA, 0x95, 0xE4, 0x94, 0xD4 };            
 
             var patched = false;
             var offset = 0;
@@ -164,8 +127,7 @@ namespace NautilusFREE
                     int headerBufferSize = br.ReadInt32();
                     offset = 20 + (headerBufferSize * 8) + 16 + 16;
                     br.BaseStream.Seek(offset, SeekOrigin.Begin);
-                    var patchBytes = br.ReadBytes(NEW_PS3_MASK.Length);
-                    patched = patchBytes.SequenceEqual(NEW_PS3_MASK) || patchBytes.SequenceEqual(LOCALH_MASK);                    
+                    patched = br.ReadBytes(NEW_PS3_MASK.Length).SequenceEqual(NEW_PS3_MASK);                    
                 }
             }           
             return patched;                
@@ -255,6 +217,28 @@ namespace NautilusFREE
             if (!IsSupportedMoggType(version)) return false;            
             var moggFile = new MoggFile();
             var success = moggFile.Decrypt(mData, keep_header, false, mode, mOut);
+            if (!success && version == CryptVersion.x10) //let's try TBRB method
+            {
+                var tbrb_dec = MoggCipher.ToUnencryptedV10(mData);
+                success = !MoggIsEncrypted(tbrb_dec);
+                if (success)
+                {
+                    if (mode == DecryptMode.ToFile)
+                    {
+                        DeleteFile(mOut);
+                        File.WriteAllBytes(mOut, tbrb_dec);
+                        return File.Exists(mOut);
+                    }
+                    else
+                    {
+                        return RemoveMHeader(tbrb_dec, isNext, DecryptMode.ToMemory, "");
+                    }
+                }
+                else 
+                {
+                    return false;
+                }
+            }
             if (mode == DecryptMode.ToFile) return success && File.Exists(mOut);
             if (!success) return false;
             if (isNext)
@@ -341,7 +325,8 @@ namespace NautilusFREE
             //0xF0 is already decrypted YARG file, so we don't "support" it here
             return version == CryptVersion.x0B || version == CryptVersion.x0C ||
                 version == CryptVersion.x0D || version == CryptVersion.x0E ||
-                version == CryptVersion.x0F || version == CryptVersion.x10;
+                version == CryptVersion.x0F || version == CryptVersion.x10 ||
+                version == CryptVersion.x11;
         }             
 
         public byte[] DeObfM(byte[] mData)
